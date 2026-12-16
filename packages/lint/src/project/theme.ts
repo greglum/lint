@@ -386,6 +386,8 @@ function ownPackageOf(
   return dir === current ? dir : null
 }
 
+export const MAX_THEME_CSS_FILES = 256
+
 // Files under node_modules contribute @utility names, class selectors and
 // @theme animations (tw-animate-css declares fade-in and animate-in those
 // ways) but not color tokens:
@@ -398,10 +400,18 @@ function readTheme(
   seen: Set<string>,
   read: ThemeRead,
   imports: readonly RegExp[],
+  entryFile: string,
   fromPackage = false,
   ownPackage: string | null = null
 ) {
-  if (seen.has(cssFile) || seen.size > 64) return
+  if (seen.has(cssFile)) return
+  if (seen.size >= MAX_THEME_CSS_FILES) {
+    warnOnce(
+      `theme:css-cap:${entryFile}`,
+      `Theme stylesheet ${entryFile} reached the limit of ${MAX_THEME_CSS_FILES} CSS files; remaining imports were skipped, so tokens or classes declared in them may be missed.`
+    )
+    return
+  }
   seen.add(cssFile)
   // Recorded before reading, so a missing file is seen when it appears.
   read.files.push(cssFile)
@@ -434,6 +444,7 @@ function readTheme(
       seen,
       read,
       imports,
+      entryFile,
       own ? false : fromPackage || isPackageFile(target),
       own
     )
@@ -523,7 +534,7 @@ function themeAt(cssFile: string, imports: readonly RegExp[] = NO_IMPORTS) {
     files: [],
     missingImports: [],
   }
-  readTheme(cssFile, new Set(), read, imports)
+  readTheme(cssFile, new Set(), read, imports, cssFile)
   cache.set(key, {
     signature: signatureOf(read),
     checkedAt: now,
