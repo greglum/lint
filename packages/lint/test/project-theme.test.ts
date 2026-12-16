@@ -7,6 +7,7 @@ import {
   parseDeclarations,
   parseImports,
   parseTailwindPrefix,
+  parseUtilities,
   scaleFor,
   spacingBaseFor,
   stripComments,
@@ -134,6 +135,19 @@ describe("comments are stripped without reading into strings", () => {
 @theme inline { --color-brand: #123456; }
 @import "./tokens.css";`)
     ).toEqual(["./tokens.css"])
+  })
+
+  test("exported parsers ignore commented prefixes and utilities", () => {
+    expect(
+      parseTailwindPrefix(
+        `/* @import "tailwindcss" prefix(old); */\n@import "tailwindcss" prefix(tw);`
+      )
+    ).toBe("tw")
+    expect(
+      parseUtilities(
+        `/* @utility ghost { color: red; } */\n@utility real { /* display: none; */ padding: 1rem; }`
+      )
+    ).toEqual(new Map([["real", ["padding"]]]))
   })
 })
 

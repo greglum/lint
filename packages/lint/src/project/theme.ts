@@ -179,11 +179,14 @@ const ROOT_SELECTOR = /^(?::root|html|:host)$/
 // `@theme` wins over one a scoped selector such as `.compact` sets: the
 // scoped value applies only inside that selector.
 export function parseDeclarations(css: string) {
+  return parseDeclarationsStripped(stripComments(css))
+}
+
+function parseDeclarationsStripped(stripped: string) {
   const values = new Map<string, string>()
   const scopedNames = new Set<string>()
   const themeNames = new Set<string>()
   const declarations: { name: string; value: string; theme: boolean }[] = []
-  const stripped = stripComments(css)
   const stack: { theme: boolean; dark: boolean; scoped: boolean }[] = []
   let start = 0
   for (let i = 0; i < stripped.length; i++) {
@@ -273,8 +276,11 @@ const IMPORT_HEAD = /@import\s+(?:url\(\s*)?["']([^"']+)["']/g
 // Comments go first: a partial whose comment spells out the consumer's
 // `@import "tailwindcss"` does not import Tailwind.
 export function parseImports(css: string) {
+  return parseImportsStripped(stripComments(css))
+}
+
+function parseImportsStripped(text: string) {
   const out: string[] = []
-  const text = stripComments(css)
   const re = new RegExp(IMPORT_HEAD)
   for (let match = re.exec(text); match; match = re.exec(text)) {
     const end = text.indexOf(";", re.lastIndex)
@@ -289,7 +295,10 @@ export function parseImports(css: string) {
 // The prefix a Tailwind import declares before the `;` that ends it, if
 // any.
 export function parseTailwindPrefix(css: string) {
-  const text = stripComments(css)
+  return parseTailwindPrefixStripped(stripComments(css))
+}
+
+function parseTailwindPrefixStripped(text: string) {
   const re = new RegExp(IMPORT_HEAD)
   for (let match = re.exec(text); match; match = re.exec(text)) {
     if (!/^tailwindcss(?:\/|$)/.test(match[1])) continue
@@ -305,8 +314,11 @@ export function parseTailwindPrefix(css: string) {
 }
 
 export function parseUtilities(css: string) {
+  return parseUtilitiesStripped(stripComments(css))
+}
+
+function parseUtilitiesStripped(stripped: string) {
   const out = new Map<string, string[]>()
-  const stripped = stripComments(css)
   for (const match of stripped.matchAll(/@utility\s+([\w-]+\*?)\s*\{/g)) {
     out.set(
       match[1],
@@ -342,13 +354,14 @@ function declaredProperties(css: string, start: number) {
 
 // A class that exists in CSS (.legacy-card) is not an unknown class.
 export function parseClassSelectors(css: string) {
+  return parseClassSelectorsStripped(stripComments(css))
+}
+
+function parseClassSelectorsStripped(stripped: string) {
   const out = new Set<string>()
   // A "dist/*.js" in a string is a glob, not a .js selector.
-  const stripped = stripComments(css).replace(
-    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g,
-    '""'
-  )
-  for (const match of stripped.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) {
+  const text = stripped.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""')
+  for (const match of text.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) {
     out.add(match[1])
   }
   return out
@@ -411,15 +424,18 @@ function readTheme(
   } catch {
     return
   }
-  for (const [name, properties] of parseUtilities(css)) {
+  const stripped = stripComments(css)
+  for (const [name, properties] of parseUtilitiesStripped(stripped)) {
     read.utilities.set(name, properties)
   }
-  for (const name of parseClassSelectors(css)) read.classes.add(name)
-  if (!fromPackage) read.prefix ??= parseTailwindPrefix(css)
-  if (/@(?:config|plugin)\s/.test(stripComments(css))) read.modules = true
+  for (const name of parseClassSelectorsStripped(stripped)) {
+    read.classes.add(name)
+  }
+  if (!fromPackage) read.prefix ??= parseTailwindPrefixStripped(stripped)
+  if (/@(?:config|plugin)\s/.test(stripped)) read.modules = true
   // Imports come first in the cascade.
   const dir = path.dirname(cssFile)
-  for (const spec of parseImports(css)) {
+  for (const spec of parseImportsStripped(stripped)) {
     if (spec === "tailwindcss" || spec.startsWith("tailwindcss/")) {
       read.tailwind = true
     }
@@ -440,7 +456,7 @@ function readTheme(
   }
   if (!fromPackage) {
     const { values, scopedNames, themeNames, declarations } =
-      parseDeclarations(css)
+      parseDeclarationsStripped(stripped)
     applyTokenDeclarations(declarations, read.tokens, read.scoped)
     for (const [name, value] of values) {
       const scoped = scopedNames.has(name)
@@ -456,7 +472,7 @@ function readTheme(
   } else if (css.includes("--animate-")) {
     // A package's own @theme animations are generated all the same:
     // tw-animate-css declares --animate-in there.
-    for (const name of parseDeclarations(css).themeNames) {
+    for (const name of parseDeclarationsStripped(stripped).themeNames) {
       if (name.startsWith("animate-")) read.themeNames.add(name)
     }
   }
