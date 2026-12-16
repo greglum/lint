@@ -381,3 +381,92 @@ test("named namespace members resolve before their names are joined", () => {
     )
   ).toEqual({ tracked: null, wrapped: null })
 })
+
+test("same-name components in different ui directories keep their resolved file", () => {
+  const { write } = temporaryProject()
+  const accordionContent = write(
+    "components/ui/accordion/content.tsx",
+    "export function Content(props) { return <div {...props} /> }"
+  )
+  write(
+    "components/ui/accordion/index.ts",
+    'export { Content } from "./content"'
+  )
+  const dialogContent = write(
+    "components/ui/dialog/content.tsx",
+    "export function Content(props) { return <div {...props} /> }"
+  )
+  const dialogRoot = write(
+    "components/ui/dialog/root.tsx",
+    "export function Dialog(props) { return <div {...props} /> }"
+  )
+  const dialogPart = write(
+    "components/ui/dialog/dialog-panel.tsx",
+    "export function DialogPanel(props) { return <div {...props} /> }"
+  )
+  write(
+    "components/ui/dialog/index.ts",
+    [
+      'export { Content } from "./content"',
+      'export { Dialog } from "./root"',
+      'export { DialogPanel } from "./dialog-panel"',
+    ].join("\n")
+  )
+
+  const check = (
+    imports: string,
+    tag: string,
+    expected: { component: string; file: string }
+  ) => {
+    clearWrapperCache()
+    const page = write("app/page.tsx", sourceFor(imports, tag))
+    const ast = parseSource(fs.readFileSync(page, "utf8"), page)
+    const tracker = createComponentTracker({
+      physicalFilename: page,
+      sourceCode: { ast },
+    })
+    for (const statement of ast.body) {
+      if (statement.type === "ImportDeclaration")
+        tracker.collectImport(statement)
+    }
+    const element =
+      ast.body.at(-1).declaration.body.body[0].argument.openingElement
+    expect(tracker.resolve(element.name)).toEqual({
+      ...expected,
+      wrapper: null,
+    })
+    expect(wrapperTargetOf(page, "View", [], ast)).toEqual(expected)
+  }
+
+  // Direct import from the second directory must not be attributed to the first.
+  check(
+    'import { Content } from "../components/ui/dialog/content"',
+    "Content",
+    { component: "Content", file: dialogContent }
+  )
+  // Barrel import from the second directory keeps its resolved file.
+  check('import { Content } from "../components/ui/dialog"', "Content", {
+    component: "Content",
+    file: dialogContent,
+  })
+  // Namespace import through the second directory's barrel keeps its resolved file.
+  check('import * as Dialog from "../components/ui/dialog"', "Dialog.Content", {
+    component: "Content",
+    file: dialogContent,
+  })
+  // The first directory still resolves to its own file.
+  check('import { Content } from "../components/ui/accordion"', "Content", {
+    component: "Content",
+    file: accordionContent,
+  })
+  // A compound suffix whose joined name is indexed in another file still resolves there.
+  check('import { Dialog } from "../components/ui/dialog"', "Dialog.Panel", {
+    component: "DialogPanel",
+    file: dialogPart,
+  })
+  // A compound suffix without an indexed joined name falls back to the parent file.
+  check('import { Dialog } from "../components/ui/dialog"', "Dialog.Extra", {
+    component: "DialogExtra",
+    file: dialogRoot,
+  })
+})

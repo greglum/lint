@@ -49,7 +49,8 @@ export function componentFromImport(
 ) {
   const owned = member ?? binding
   if (owned && index.owns(owned.file)) {
-    const component = `${owned.name}${member ? "" : importedName.suffix}`
+    const suffix = member ? "" : importedName.suffix
+    const component = `${owned.name}${suffix}`
     const indexed = index.files.get(component)
     const packaged = NODE_MODULES.test(owned.file)
     // A ui file that re-exports one name from a package pulls that whole
@@ -58,8 +59,15 @@ export function componentFromImport(
     // binding; the package's other exports, whose bundled locals are the
     // minifier's (`er`) or join to a ui name (`Field.Label`), are not.
     if (!packaged || (indexed && realpath(indexed) === realpath(owned.file))) {
+      // Keep the directly resolved file so same-name components in different
+      // directories are not attributed to the first indexed entry. A joined
+      // compound name (`<Dialog.Content>`) still looks up its indexed file.
+      const file = suffix ? (indexed ?? owned.file) : owned.file
       // No message sends anyone into a package to add a variant.
-      return { component, file: packaged ? null : (indexed ?? owned.file) }
+      return {
+        component,
+        file: packaged || NODE_MODULES.test(file) ? null : file,
+      }
     }
   }
   // Nor does a ui prefix make a package part a component by the source it
