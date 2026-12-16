@@ -13,10 +13,13 @@ import {
   colorTokensFor,
   declaresClass,
   knownClassesFor,
+  MAX_THEME_CSS_FILES,
 } from "../src/project/theme"
+import { resetWarnings, setWarningSink } from "../src/project/warn"
 import { query, resetOracle } from "../src/tailwind/oracle"
 
 let root: string
+let warnings: string[]
 
 function write(name: string, source: string) {
   const file = path.join(root, name)
@@ -39,6 +42,9 @@ function project(css: string) {
 
 beforeEach(() => {
   resetFsMemo()
+  resetWarnings()
+  warnings = []
+  setWarningSink((message) => warnings.push(message))
   root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "shadcn-lint-css-cycles-"))
   )
@@ -46,6 +52,8 @@ beforeEach(() => {
 
 afterEach(() => {
   resetFsMemo()
+  resetWarnings()
+  setWarningSink((message) => console.warn(message))
   fs.rmSync(root, { recursive: true, force: true })
 })
 
@@ -71,9 +79,29 @@ describe("theme @import graphs", () => {
     expect(knownClassesFor(page).classes.has("from-b")).toBe(true)
   })
 
-  test("a fan-out beyond any real theme stops reading", () => {
+  test("a theme importing more than 64 CSS files reads them all without warning", () => {
     const page = project("theme.css")
-    const parts = 200
+    const parts = 70
+    write(
+      "theme.css",
+      Array.from(
+        { length: parts },
+        (_, i) => `@import "./parts/p${i}.css";`
+      ).join("\n")
+    )
+    for (let i = 0; i < parts; i++) {
+      write(`parts/p${i}.css`, `@theme { --color-part-${i}: #000; }\n`)
+    }
+    const tokens = colorTokensFor(page) ?? new Set<string>()
+    expect(tokens.has("part-0")).toBe(true)
+    expect(tokens.has("part-64")).toBe(true)
+    expect(tokens.has("part-69")).toBe(true)
+    expect(warnings).toEqual([])
+  })
+
+  test("a fan-out beyond any real theme stops reading and warns once", () => {
+    const page = project("theme.css")
+    const parts = MAX_THEME_CSS_FILES + 10
     write(
       "theme.css",
       Array.from(
@@ -87,6 +115,32 @@ describe("theme @import graphs", () => {
     const tokens = colorTokensFor(page) ?? new Set<string>()
     expect(tokens.has("part-0")).toBe(true)
     expect(tokens.has(`part-${parts - 1}`)).toBe(false)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(path.join(root, "theme.css"))
+    expect(warnings[0]).toContain(String(MAX_THEME_CSS_FILES))
+  })
+
+  test("already-visited files do not trigger truncation at the cap", () => {
+    const page = project("theme.css")
+    const uniqueParts = MAX_THEME_CSS_FILES - 1
+    write(
+      "theme.css",
+      [
+        ...Array.from(
+          { length: uniqueParts },
+          (_, i) => `@import "./parts/p${i}.css";`
+        ),
+        `@import "./parts/p0.css";`,
+        `@import "./theme.css";`,
+      ].join("\n")
+    )
+    for (let i = 0; i < uniqueParts; i++) {
+      write(`parts/p${i}.css`, `@theme { --color-part-${i}: #000; }\n`)
+    }
+    const tokens = colorTokensFor(page) ?? new Set<string>()
+    expect(tokens.has("part-0")).toBe(true)
+    expect(tokens.has(`part-${uniqueParts - 1}`)).toBe(true)
+    expect(warnings).toEqual([])
   })
 })
 
